@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Gunshot Detector</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    background: #f6f8fa;
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+  }
+  .card {
+    width: 420px;
+    background: #fff;
+    padding: 25px;
+    border-radius: 14px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.08);
+  }
+  h2 { text-align: center; margin-bottom: 16px; }
+  #dropzone {
+    border: 2px dashed #999;
+    padding: 35px;
+    text-align: center;
+    border-radius: 10px;
+    cursor: pointer;
+    background: #fafafa;
+  }
+  #dropzone.dragover { border-color: #007bff; background: #e8f0ff; }
+  #fileInput { display: none; }
+  #status {
+    margin-top: 12px;
+    text-align: center;
+    font-weight: 600;
+  }
+  .result-tag {
+    margin-top: 15px;
+    padding: 12px;
+    border-radius: 10px;
+    text-align: center;
+    font-size: 18px;
+  }
+  .gunshot { background: #ffe5e5; color: #c90000; }
+  .safe { background: #e8ffea; color: #0a7b00; }
+  canvas {
+    margin-top: 15px;
+    width: 100%;
+    height: 120px;
+    border-radius: 8px;
+    background: #000;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <h2>Gunshot Detector</h2>
+
+  <div id="dropzone">Click or drag audio here</div>
+  <input id="fileInput" type="file" accept="audio/*">
+
+  <audio id="player" controls style="width:100%; display:none; margin-top:10px;"></audio>
+  <canvas id="spectrogram"></canvas>
+
+  <p id="status"></p>
+  <div id="result"></div>
+</div>
+
+<script>
+const drop = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const player = document.getElementById('player');
+const status = document.getElementById('status');
+const result = document.getElementById('result');
+const canvas = document.getElementById('spectrogram');
+const ctx = canvas.getContext('2d');
+
+// pick file
+drop.onclick = () => fileInput.click();
+fileInput.onchange = () => handleFile(fileInput.files[0]);
+
+// drag-drop
+["dragenter","dragover"].forEach(ev =>
+  drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("dragover");})
+);
+["dragleave","drop"].forEach(ev =>
+  drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("dragover");})
+);
+
+drop.ondrop = e => handleFile(e.dataTransfer.files[0]);
+
+async function handleFile(file) {
+  if (!file) return;
+  status.textContent = "Loading audio...";
+  result.innerHTML = "";
+  player.style.display = "none";
+
+  const url = URL.createObjectURL(file);
+  player.src = url;
+  player.style.display = "block";
+
+  await drawSpectrogram(file);
+  await predict(file);
+}
+
+async function drawSpectrogram(file) {
+  const audioCtx = new AudioContext();
+  const buf = await file.arrayBuffer();
+  const audioBuf = await audioCtx.decodeAudioData(buf);
+
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  const src = audioCtx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(analyser);
+  src.start();
+
+  const freqData = new Uint8Array(analyser.frequencyBinCount);
+
+  function draw() {
+    analyser.getByteFrequencyData(freqData);
+    ctx.fillStyle = "black";
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    for (let i = 0; i < freqData.length; i++) {
+      const v = freqData[i] / 255;
+      const y = (1 - i / freqData.length) * canvas.height;
+      ctx.fillStyle = `rgb(${v*255},${v*255},255)`;
+      ctx.fillRect(i*(canvas.width/freqData.length), y, 2, canvas.height);
+    }
+    requestAnimationFrame(draw);
+  }
+  draw();
+}
+
+async function predict(file) {
+  status.textContent = "Detecting...";
+  const form = new FormData();
+  form.append("file", file);
+
+  try {
+    const r = await fetch("/predict", { method:"POST", body: form });
+    const j = await r.json();
+    status.textContent = `Score: ${(j.score).toFixed(3)}`;
+    result.innerHTML = `<div class="result-tag ${j.label==="gunshot"?"gunshot":"safe"}">
+      ${j.label.toUpperCase()}
+    </div>`;
+  } catch(e) {
+    status.textContent = "Error processing audio.";
+  }
+}
+</script>
+</body>
+</html>
